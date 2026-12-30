@@ -1,7 +1,8 @@
-import { Plugin, TFile, Notice, MarkdownView, WorkspaceLeaf } from 'obsidian';
+import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
+import { appHasDailyNotesPluginLoaded } from 'obsidian-daily-notes-interface';
 import { DailyNoteNavbarSettings, DEFAULT_SETTINGS, DailyNoteNavbarSettingTab } from './settings';
 import { FileOpenType } from './types';
-import { getDateFromFileName, getDailyNoteFile, hideChildren, showChildren, selectNavbarFromView } from './utils';
+import { getDateFromFileName, getDailyNoteFile } from './utils';
 import DailyNoteNavbar from './dailyNoteNavbar/dailyNoteNavbar';
 
 /**
@@ -9,93 +10,89 @@ import DailyNoteNavbar from './dailyNoteNavbar/dailyNoteNavbar';
  */
 export default class DailyNoteNavbarPlugin extends Plugin {
 	settings: DailyNoteNavbarSettings;
-	navbars: Record<string, DailyNoteNavbar> = {};
-	nextNavbarId = 0;
+	private navbars = new Map<WorkspaceLeaf, DailyNoteNavbar>();
+	private refreshFrame: number | null = null;
+	private unloaded = false;
+	private missingDependencyNotified = false;
 
 	async onload() {
 		await this.loadSettings();
+		if (this.unloaded) return;
 		this.addSettingTab(new DailyNoteNavbarSettingTab(this.app, this));
-		this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf: WorkspaceLeaf) => {
-			this.addDailyNoteNavbar(leaf);
-		}));
-		this.registerEvent(this.app.workspace.on("css-change", () => this.rerenderNavbars()));
-		this.registerEvent(this.app.vault.on("create", () => this.rerenderNavbars()));
-		this.registerEvent(this.app.vault.on("rename", () => this.rerenderNavbars()));
-		this.registerEvent(this.app.vault.on("delete", () => this.rerenderNavbars()));
+		const { workspace, vault } = this.app;
+		workspace.onLayoutReady(this.queueRefresh);
+		this.registerEvent(workspace.on("active-leaf-change", this.queueRefresh));
+		this.registerEvent(workspace.on("file-open", this.queueRefresh));
+		this.registerEvent(workspace.on("layout-change", this.queueRefresh));
+		this.registerEvent(workspace.on("css-change", this.queueRefresh));
+		this.registerEvent(vault.on("create", this.queueRefresh));
+		this.registerEvent(vault.on("rename", this.queueRefresh));
+		this.registerEvent(vault.on("delete", this.queueRefresh));
 	}
 
-	async addDailyNoteNavbar(leaf: WorkspaceLeaf) {
-		if (!this.hasDependencies()) {
-			return;
-		}
+	onunload() {
+		this.unloaded = true;
+		if (this.refreshFrame !== null) cancelAnimationFrame(this.refreshFrame);
+		for (const navbar of this.navbars.values()) navbar.remove();
+		this.navbars.clear();
+	}
 
-		// Check for markdown view and file
-		const markdownLeaves = this.app.workspace.getLeavesOfType("markdown");
-		if (!markdownLeaves.includes(leaf)) {
-			return;
-		}
-		const view = leaf.view as MarkdownView;
-		const activeFile = view.file;
-		if (!activeFile) {
-			return;
-		}
+	// Let Obsidian finish changing the leaf, file, and header before inspecting them.
+	private queueRefresh = () => {
+		if (this.unloaded || this.refreshFrame !== null) return;
+		this.refreshFrame = requestAnimationFrame(() => {
+			this.refreshFrame = null;
+			this.refreshNavbars();
+		});
+	};
 
-		// Get view header title container
-		const viewHeaderTitleContainers = view.containerEl.getElementsByClassName("view-header-title-container");
-		if (viewHeaderTitleContainers.length !== 1) {
-			return;
-		}
-		const titleContainerEl = viewHeaderTitleContainers[0] as HTMLElement;
+	private refreshNavbars() {
+		const hasDailyNotes = appHasDailyNotesPluginLoaded();
+		if (hasDailyNotes) this.missingDependencyNotified = false;
 
-		// Get navbar if one is attached to the view
-		const navbarId = selectNavbarFromView(view);
-		const navbar = navbarId ? this.getNavbar(navbarId) : null;
-
-		// Check if file is a daily note file or a normal file
-		const fileDate = getDateFromFileName(activeFile.basename, this.settings.dailyNoteDateFormat);
-		if (!fileDate.isValid()) {
-			if (navbar) {
-				this.removeNavbar(navbar.id);
-				showChildren(titleContainerEl);
+		const retainedLeaves = new Set<WorkspaceLeaf>();
+		this.app.workspace.iterateAllLeaves(leaf => {
+			const { view } = leaf;
+			if (!(view instanceof MarkdownView) || !view.file) return;
+			const date = getDateFromFileName(view.file.basename, this.settings.dailyNoteDateFormat);
+			if (!date.isValid()) return;
+			if (!hasDailyNotes) {
+				if (!this.missingDependencyNotified) {
+					new Notice("Daily Note Navbar: Enable Daily Notes or Periodic Notes");
+					this.missingDependencyNotified = true;
+				}
+				return;
 			}
-			return;
-		}
-		
-		if (navbar) {
-			// Reuse navbar for new file
-			navbar.rerender();
-		} else {
-			hideChildren(titleContainerEl);
-			this.createNavbar(view, titleContainerEl, fileDate);
-		}
-	}
 
-	createNavbar(view: MarkdownView, parentEl: HTMLElement, date: moment.Moment): DailyNoteNavbar {
-		const navbarId = `${this.nextNavbarId++}`;
-		const navbar = new DailyNoteNavbar(this, navbarId, view, parentEl, date);
-		this.navbars[navbarId] = navbar;
-		return navbar;
-	}
+			// Obsidian does not expose a public API for replacing the title area.
+			const header = view.containerEl.querySelector<HTMLElement>(".view-header-title-container");
+			if (!header) return;
+			const existing = this.navbars.get(leaf);
+			if (existing?.parentEl === header && existing.containerEl.parentElement === header) {
+				existing.setDate(date);
+				existing.rerender();
+			} else {
+				existing?.remove();
+				this.navbars.set(leaf, new DailyNoteNavbar(this, header, date));
+			}
+			retainedLeaves.add(leaf);
+		});
 
-	removeNavbar(id: string) {
-		const navbar = this.navbars[id];
-		navbar.parentEl.removeChild(navbar.containerEl);
-		delete this.navbars[id];
-	}
-
-	getNavbar(id: string): DailyNoteNavbar | undefined {
-		return this.navbars[id];
-	}
-
-	rerenderNavbars() {
-		for (const navbar of Object.values(this.navbars)) {
-			navbar.rerender();
+		for (const [leaf, navbar] of this.navbars) {
+			if (retainedLeaves.has(leaf)) continue;
+			navbar.remove();
+			this.navbars.delete(leaf);
 		}
 	}
 
 	async openDailyNote(date: moment.Moment, openType: FileOpenType) {
-		const dailyNote = await getDailyNoteFile(date);
-		this.openFile(dailyNote, openType);
+		try {
+			const dailyNote = await getDailyNoteFile(date);
+			if (dailyNote) await this.openFile(dailyNote, openType);
+		} catch (error) {
+			console.error("Daily Note Navbar: Could not open daily note", error);
+			new Notice("Daily Note Navbar: Could not open daily note");
+		}
 	}
 
 	async openFile(file: TFile, openType: FileOpenType) {
@@ -128,33 +125,12 @@ export default class DailyNoteNavbarPlugin extends Plugin {
 		}
 	}
 
-	hasDependencies() {
-		// @ts-ignore
-		const dailyNotesPlugin = this.app.internalPlugins.plugins["daily-notes"];
-		// @ts-ignore
-		const periodicNotes = this.app.plugins.getPlugin("periodic-notes");
-
-		if (!dailyNotesPlugin && !periodicNotes) {
-			new Notice("Daily Note Navbar: Install Periodic Notes or Daily Notes");
-			return false;
-		}
-
-		if (dailyNotesPlugin && dailyNotesPlugin.enabled) {
-			return true;
-		} else if (periodicNotes && periodicNotes.settings?.daily?.enabled) {
-			return true;
-		}
-
-		new Notice("Daily Note Navbar: Enable Periodic Notes or Daily Notes");
-		return false;
-	}
-
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 	}
 
 	async saveSettings() {
 		await this.saveData(this.settings);
+		this.queueRefresh();
 	}
 }
-

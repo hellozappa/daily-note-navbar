@@ -1,7 +1,7 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import { FirstDayOfWeek, FIRST_DAY_OF_WEEK, FileOpenType, FILE_OPEN_TYPES } from "./types";
 import { toRecord } from "./utils";
-import DailyNoteBarPlugin from "./main";
+import type DailyNoteNavbarPlugin from "./main";
 
 export interface DailyNoteNavbarSettings {
 	dateFormat: string;
@@ -28,9 +28,9 @@ export const DEFAULT_SETTINGS: DailyNoteNavbarSettings = {
  * This class is the plugins settings tab.
  */
 export class DailyNoteNavbarSettingTab extends PluginSettingTab {
-	plugin: DailyNoteBarPlugin;
+	plugin: DailyNoteNavbarPlugin;
 
-	constructor(app: App, plugin: DailyNoteBarPlugin) {
+	constructor(app: App, plugin: DailyNoteNavbarPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}
@@ -52,7 +52,6 @@ export class DailyNoteNavbarSettingTab extends PluginSettingTab {
 					}
 					this.plugin.settings.dailyNoteDateFormat = value;
 					await this.plugin.saveSettings();
-					this.plugin.addDailyNoteNavbar();
 				}));
 
 		// Date format
@@ -68,7 +67,6 @@ export class DailyNoteNavbarSettingTab extends PluginSettingTab {
 					}
 					this.plugin.settings.dateFormat = value;
 					await this.plugin.saveSettings();
-					this.plugin.addDailyNoteNavbar();
 				}));
 
 		// Tooltip date format
@@ -84,7 +82,6 @@ export class DailyNoteNavbarSettingTab extends PluginSettingTab {
 					}
 					this.plugin.settings.tooltipDateFormat = value;
 					await this.plugin.saveSettings();
-					this.plugin.addDailyNoteNavbar();
 				}));
 
 		// First day of week
@@ -94,10 +91,9 @@ export class DailyNoteNavbarSettingTab extends PluginSettingTab {
 			.addDropdown(dropdown => dropdown
 				.addOptions(toRecord(FIRST_DAY_OF_WEEK.map((item) => item)))
 				.setValue(this.plugin.settings.firstDayOfWeek)
-				.onChange(async (value: FirstDayOfWeek) => {
-					this.plugin.settings.firstDayOfWeek = value;
+				.onChange(async (value) => {
+					this.plugin.settings.firstDayOfWeek = value as FirstDayOfWeek;
 					await this.plugin.saveSettings();
-					this.plugin.addDailyNoteNavbar();
 				}));
 
 		// Set active
@@ -108,7 +104,7 @@ export class DailyNoteNavbarSettingTab extends PluginSettingTab {
 				.setValue(this.plugin.settings.setActive)
 				.onChange(async value => {
 					this.plugin.settings.setActive = value;
-					this.plugin.saveSettings();
+					await this.plugin.saveSettings();
 				}));
 
 		// File open type
@@ -118,10 +114,9 @@ export class DailyNoteNavbarSettingTab extends PluginSettingTab {
 			.addDropdown(dropdown => dropdown
 				.addOptions(toRecord(FILE_OPEN_TYPES.map((item) => item)))
 				.setValue(this.plugin.settings.defaultOpenType)
-				.onChange(async (value: FileOpenType) => {
-					this.plugin.settings.defaultOpenType = value;
+				.onChange(async (value) => {
+					this.plugin.settings.defaultOpenType = value as FileOpenType;
 					await this.plugin.saveSettings();
-					this.plugin.addDailyNoteNavbar();
 				}));
 	}
 }

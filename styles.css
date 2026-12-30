@@ -48,7 +48,7 @@
     stroke-width: var(--icon-stroke);
 }
 
-/* Utility class to hide elements */
-.daily-note-navbar__hidden {
+/* Hide the native title while the navbar is mounted. */
+.daily-note-navbar-host > :not(.daily-note-navbar) {
 	display: none;
 }

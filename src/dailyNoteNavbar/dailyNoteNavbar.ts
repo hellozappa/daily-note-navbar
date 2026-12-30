@@ -1,47 +1,39 @@
-import { ButtonComponent, MarkdownView, Notice, Menu, moment, Keymap } from "obsidian";
-import { getAllDailyNotes, getDailyNote } from "obsidian-daily-notes-interface";
-import { getDatesInWeekByDate, getDateFromFileName } from "../utils"; 
-import { FileOpenType } from "../types"; 
+import { ButtonComponent, Notice, Menu, moment, Keymap } from "obsidian";
+import { getDailyNote } from "obsidian-daily-notes-interface";
+import { getDailyNoteFile, getDailyNoteIndex, getDatesInWeekByDate } from "../utils";
+import { FileOpenType } from "../types";
 import { FILE_OPEN_TYPES_MAPPING, FILE_OPEN_TYPES_TO_PANE_TYPE } from "./consts";
-import { getDailyNoteFile } from "../utils";
-import DailyNoteNavbarPlugin from "../main";
+import type DailyNoteNavbarPlugin from "../main";
 
 export default class DailyNoteNavbar {
-	id: string;
-	date: moment.Moment;
-	weekOffset = 0;
-	plugin: DailyNoteNavbarPlugin;
-	containerEl: HTMLElement;
-	parentEl: HTMLElement;
-	view: MarkdownView;
+	private weekOffset = 0;
+	readonly containerEl: HTMLElement;
 
-	constructor(plugin: DailyNoteNavbarPlugin, id: string, view: MarkdownView, parentEl: HTMLElement, date: moment.Moment) {
-		this.id = id;
+	constructor(
+		private readonly plugin: DailyNoteNavbarPlugin,
+		readonly parentEl: HTMLElement,
+		private date: moment.Moment,
+	) {
+		this.containerEl = parentEl.ownerDocument.createElement("div");
+		this.containerEl.addClass("daily-note-navbar");
+		this.rerender();
+		parentEl.appendChild(this.containerEl);
+		parentEl.addClass("daily-note-navbar-host");
+	}
+
+	setDate(date: moment.Moment) {
+		if (date.isSame(this.date, "day")) return;
 		this.date = date;
 		this.weekOffset = 0;
-		this.plugin = plugin;
-		this.view = view;
+	}
 
-		this.containerEl = createDiv();
-		this.containerEl.addClass("daily-note-navbar");
-		this.containerEl.setAttribute("daily-note-navbar-id", this.id);
-		this.parentEl = parentEl;
-		this.parentEl.appendChild(this.containerEl);
-
-		// Remove navbar when view unloads
-		this.view.onunload = () => this.plugin.removeNavbar(this.id);
-
-		this.rerender();
+	remove() {
+		this.containerEl.remove();
+		this.parentEl.removeClass("daily-note-navbar-host");
 	}
 
 	rerender() {
-		// Update date from view if it has changed
-		const activeFile = this.view.file;
-		const fileDate = activeFile ? getDateFromFileName(activeFile.basename, this.plugin.settings.dailyNoteDateFormat) : null;
-		if (fileDate && fileDate.format("YYYY-MM-DD") !== this.date.format("YYYY-MM-DD")) {
-			this.date = fileDate;
-			this.weekOffset = 0;
-		}
+		const dailyNotes = getDailyNoteIndex();
 		this.containerEl.replaceChildren();
 
 		const currentDate = moment();
@@ -62,8 +54,8 @@ export default class DailyNoteNavbar {
 			const dateString = date.format("YYYY-MM-DD");
 			const isActive = this.date.format("YYYY-MM-DD") === dateString;
 			const isCurrent = currentDate.format("YYYY-MM-DD") === dateString;
-			const exists = getDailyNote(date, getAllDailyNotes());
-			const stateClass = isActive ? "daily-note-navbar__active" : exists ? "daily-note-navbar__default" : "daily-note-navbar__not-exists"; 
+			const exists = getDailyNote(date, dailyNotes);
+			const stateClass = isActive ? "daily-note-navbar__active" : exists ? "daily-note-navbar__default" : "daily-note-navbar__not-exists";
 
 			const button = new ButtonComponent(this.containerEl)
 				.setClass("daily-note-navbar__date")
@@ -123,13 +115,18 @@ export default class DailyNoteNavbar {
 			.setIcon("copy")
 			.setTitle("Copy Obsidian URL")
 			.onClick(async () => {
-				const dailyNote = await getDailyNoteFile(date);
-				const extensionLength = dailyNote.extension.length > 0 ? dailyNote.extension.length + 1 : 0;
-				const fileName = encodeURIComponent(dailyNote.path.slice(0, -extensionLength));
-				const vaultName = this.plugin.app.vault.getName();
-				const url = `obsidian://open?vault=${vaultName}&file=${fileName}`;
-					navigator.clipboard.writeText(url);
-				new Notice("URL copied to your clipboard");
+				try {
+					const dailyNote = await getDailyNoteFile(date);
+					if (!dailyNote) return;
+					const filePath = dailyNote.path.slice(0, -(dailyNote.extension.length + 1));
+					const vaultName = encodeURIComponent(this.plugin.app.vault.getName());
+					const fileName = encodeURIComponent(filePath);
+					await navigator.clipboard.writeText(`obsidian://open?vault=${vaultName}&file=${fileName}`);
+					new Notice("URL copied to your clipboard");
+				} catch (error) {
+					console.error("Daily Note Navbar: Could not copy URL", error);
+					new Notice("Daily Note Navbar: Could not copy URL");
+				}
 			}));
 
 		menu.showAtMouseEvent(event)
